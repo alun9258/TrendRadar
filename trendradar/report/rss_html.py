@@ -8,7 +8,7 @@ RSS HTML 报告渲染模块
 from datetime import datetime
 from typing import Dict, List, Optional, Callable
 
-from trendradar.report.helpers import html_escape
+from trendradar.report.helpers import html_escape, sanitize_url
 
 
 def render_rss_html_content(
@@ -348,7 +348,7 @@ def render_rss_html_content(
 
         for item in items:
             escaped_title = html_escape(item.get("title", ""))
-            url = item.get("url", "")
+            url = sanitize_url(item.get("url", ""))
             published_at = item.get("published_at", "")
             author = item.get("author", "")
             summary = item.get("summary", "")
@@ -369,7 +369,7 @@ def render_rss_html_content(
 
             if url:
                 escaped_url = html_escape(url)
-                html += f'<a href="{escaped_url}" target="_blank" class="rss-link">{escaped_title}</a>'
+                html += f'<a href="{escaped_url}" target="_blank" rel="noopener noreferrer" class="rss-link">{escaped_title}</a>'
             else:
                 html += escaped_title
 
@@ -393,7 +393,7 @@ def render_rss_html_content(
             <div class="footer">
                 <div class="footer-content">
                     由 <span class="project-name">TrendRadar</span> 生成 ·
-                    <a href="https://github.com/sansan0/TrendRadar" target="_blank" class="footer-link">
+                    <a href="https://github.com/sansan0/TrendRadar" target="_blank" rel="noopener noreferrer" class="footer-link">
                         GitHub 开源项目
                     </a>
                 </div>

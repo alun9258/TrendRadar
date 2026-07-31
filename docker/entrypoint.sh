@@ -7,7 +7,9 @@ if [ ! -f "/app/config/config.yaml" ] || [ ! -f "/app/config/frequency_words.txt
     exit 1
 fi
 
-# 保存环境变量
+# 保存环境变量（包含密钥，限制为 root 可读）
+touch /etc/environment
+chmod 600 /etc/environment
 env >> /etc/environment
 
 case "${RUN_MODE:-cron}" in

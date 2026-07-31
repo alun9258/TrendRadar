@@ -7,7 +7,12 @@
 
 from typing import Dict
 
-from trendradar.report.helpers import clean_title, html_escape, format_rank_display
+from trendradar.report.helpers import (
+    clean_title,
+    html_escape,
+    format_rank_display,
+    sanitize_url,
+)
 
 
 def format_title_for_platform(
@@ -48,7 +53,7 @@ def format_title_for_platform(
         title_data["ranks"], title_data["rank_threshold"], platform
     )
 
-    link_url = title_data["mobile_url"] or title_data["url"]
+    link_url = sanitize_url(title_data["mobile_url"] or title_data["url"])
     cleaned_title = clean_title(title_data["title"])
 
     # 获取关键词标签（platform 模式使用）
@@ -129,14 +134,16 @@ def format_title_for_platform(
 
     elif platform == "telegram":
         if link_url:
-            formatted_title = f'<a href="{link_url}">{html_escape(cleaned_title)}</a>'
+            formatted_title = (
+                f'<a href="{html_escape(link_url)}">{html_escape(cleaned_title)}</a>'
+            )
         else:
-            formatted_title = cleaned_title
+            formatted_title = html_escape(cleaned_title)
 
         title_prefix = "🆕 " if title_data.get("is_new") else ""
 
         if show_source:
-            result = f"[{title_data['source_name']}] {title_prefix}{formatted_title}"
+            result = f"[{html_escape(title_data['source_name'])}] {title_prefix}{formatted_title}"
         elif show_keyword and keyword:
             result = f"<b>[{html_escape(keyword)}]</b> {title_prefix}{formatted_title}"
         else:
@@ -210,8 +217,7 @@ def format_title_for_platform(
             title_data["ranks"], title_data["rank_threshold"], "html"
         )
 
-        link_url = title_data["mobile_url"] or title_data["url"]
-
+        link_url = sanitize_url(title_data["mobile_url"] or title_data["url"])
         escaped_title = html_escape(cleaned_title)
         escaped_source_name = html_escape(title_data["source_name"])
 
@@ -226,7 +232,7 @@ def format_title_for_platform(
 
         if link_url:
             escaped_url = html_escape(link_url)
-            formatted_title = f'{prefix}<a href="{escaped_url}" target="_blank" class="news-link">{escaped_title}</a>'
+            formatted_title = f'{prefix}<a href="{escaped_url}" target="_blank" rel="noopener noreferrer" class="news-link">{escaped_title}</a>'
         else:
             formatted_title = f'{prefix}<span class="no-link">{escaped_title}</span>'
 

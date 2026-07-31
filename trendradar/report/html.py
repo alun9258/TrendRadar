@@ -8,7 +8,7 @@ HTML 报告渲染模块
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Callable
 
-from trendradar.report.helpers import html_escape
+from trendradar.report.helpers import html_escape, sanitize_url
 from trendradar.utils.time import convert_time_for_display
 from trendradar.ai.formatter import render_ai_analysis_html_rich
 
@@ -901,11 +901,11 @@ def render_html_content(
 
                 # 处理标题和链接
                 escaped_title = html_escape(title_data["title"])
-                link_url = title_data.get("mobile_url") or title_data.get("url", "")
+                link_url = sanitize_url(title_data.get("mobile_url") or title_data.get("url", ""))
 
                 if link_url:
                     escaped_url = html_escape(link_url)
-                    stats_html += f'<a href="{escaped_url}" target="_blank" class="news-link">{escaped_title}</a>'
+                    stats_html += f'<a href="{escaped_url}" target="_blank" rel="noopener noreferrer" class="news-link">{escaped_title}</a>'
                 else:
                     stats_html += escaped_title
 
@@ -967,11 +967,11 @@ def render_html_content(
 
                 # 处理新增新闻的链接
                 escaped_title = html_escape(title_data["title"])
-                link_url = title_data.get("mobile_url") or title_data.get("url", "")
+                link_url = sanitize_url(title_data.get("mobile_url") or title_data.get("url", ""))
 
                 if link_url:
                     escaped_url = html_escape(link_url)
-                    new_titles_html += f'<a href="{escaped_url}" target="_blank" class="news-link">{escaped_title}</a>'
+                    new_titles_html += f'<a href="{escaped_url}" target="_blank" rel="noopener noreferrer" class="news-link">{escaped_title}</a>'
                 else:
                     new_titles_html += escaped_title
 
@@ -1045,7 +1045,7 @@ def render_html_content(
 
             for title_data in titles:
                 item_title = title_data.get("title", "")
-                url = title_data.get("url", "")
+                url = sanitize_url(title_data.get("url", ""))
                 time_display = title_data.get("time_display", "")
                 source_name = title_data.get("source_name", "")
                 is_new = title_data.get("is_new", False)
@@ -1070,7 +1070,7 @@ def render_html_content(
                 escaped_title = html_escape(item_title)
                 if url:
                     escaped_url = html_escape(url)
-                    rss_html += f'<a href="{escaped_url}" target="_blank" class="rss-link">{escaped_title}</a>'
+                    rss_html += f'<a href="{escaped_url}" target="_blank" rel="noopener noreferrer" class="rss-link">{escaped_title}</a>'
                 else:
                     rss_html += escaped_title
 
@@ -1169,7 +1169,7 @@ def render_html_content(
             # 渲染每个条目（复用 news-item 结构）
             for j, item in enumerate(items, 1):
                 title = item.get("title", "")
-                url = item.get("url", "") or item.get("mobileUrl", "")
+                url = sanitize_url(item.get("url", "") or item.get("mobileUrl", ""))
                 rank = item.get("rank", 0)
                 ranks = item.get("ranks", [])
                 first_time = item.get("first_time", "")
@@ -1231,7 +1231,7 @@ def render_html_content(
                 escaped_title = html_escape(title)
                 if url:
                     escaped_url = html_escape(url)
-                    standalone_html += f'<a href="{escaped_url}" target="_blank" class="news-link">{escaped_title}</a>'
+                    standalone_html += f'<a href="{escaped_url}" target="_blank" rel="noopener noreferrer" class="news-link">{escaped_title}</a>'
                 else:
                     standalone_html += escaped_title
 
@@ -1259,7 +1259,7 @@ def render_html_content(
 
             for j, item in enumerate(items, 1):
                 title = item.get("title", "")
-                url = item.get("url", "")
+                url = sanitize_url(item.get("url", ""))
                 published_at = item.get("published_at", "")
                 author = item.get("author", "")
 
@@ -1294,7 +1294,7 @@ def render_html_content(
                 escaped_title = html_escape(title)
                 if url:
                     escaped_url = html_escape(url)
-                    standalone_html += f'<a href="{escaped_url}" target="_blank" class="news-link">{escaped_title}</a>'
+                    standalone_html += f'<a href="{escaped_url}" target="_blank" rel="noopener noreferrer" class="news-link">{escaped_title}</a>'
                 else:
                     standalone_html += escaped_title
 
@@ -1368,7 +1368,7 @@ def render_html_content(
             <div class="footer">
                 <div class="footer-content">
                     由 <span class="project-name">TrendRadar</span> 生成 ·
-                    <a href="https://github.com/sansan0/TrendRadar" target="_blank" class="footer-link">
+                    <a href="https://github.com/sansan0/TrendRadar" target="_blank" rel="noopener noreferrer" class="footer-link">
                         GitHub 开源项目
                     </a>"""
 

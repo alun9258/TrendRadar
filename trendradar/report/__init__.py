@@ -16,6 +16,7 @@
 from trendradar.report.helpers import (
     clean_title,
     html_escape,
+    sanitize_url,
     format_rank_display,
 )
 from trendradar.report.formatter import format_title_for_platform
@@ -29,6 +30,7 @@ __all__ = [
     # 辅助函数
     "clean_title",
     "html_escape",
+    "sanitize_url",
     "format_rank_display",
     # 格式化函数
     "format_title_for_platform",
