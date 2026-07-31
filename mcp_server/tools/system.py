@@ -7,6 +7,8 @@
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from trendradar.report.helpers import sanitize_url
+
 from ..services.data_service import DataService
 from ..utils.validators import validate_platforms
 from ..utils.errors import MCPError, CrawlTaskError
@@ -280,13 +282,11 @@ class SystemManagementTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            import traceback
             return {
                 "success": False,
                 "error": {
                     "code": "INTERNAL_ERROR",
-                    "message": str(e),
-                    "traceback": traceback.format_exc()
+                    "message": str(e)
                 }
             }
 
@@ -326,14 +326,14 @@ class SystemManagementTools:
         for platform_id, titles_data in results.items():
             platform_name = id_to_name.get(platform_id, platform_id)
             html += f'        <div class="platform">\n'
-            html += f'            <div class="platform-name">{platform_name}</div>\n'
+            html += f'            <div class="platform-name">{self._html_escape(platform_name)}</div>\n'
 
             # 排序标题
             sorted_items = []
             for title, info in titles_data.items():
                 ranks = info.get("ranks", [])
-                url = info.get("url", "")
-                mobile_url = info.get("mobileUrl", "")
+                url = sanitize_url(info.get("url", ""))
+                mobile_url = sanitize_url(info.get("mobileUrl", ""))
                 rank = ranks[0] if ranks else 999
                 sorted_items.append((rank, title, url, mobile_url))
 
@@ -345,9 +345,9 @@ class SystemManagementTools:
                 html += f'                <span class="rank">{rank}.</span>\n'
                 html += f'                <span class="title">{self._html_escape(title)}</span>\n'
                 if url:
-                    html += f'                <a class="link" href="{self._html_escape(url)}" target="_blank">链接</a>\n'
+                    html += f'                <a class="link" href="{self._html_escape(url)}" target="_blank" rel="noopener noreferrer">链接</a>\n'
                 if mobile_url and mobile_url != url:
-                    html += f'                <a class="link" href="{self._html_escape(mobile_url)}" target="_blank">移动版</a>\n'
+                    html += f'                <a class="link" href="{self._html_escape(mobile_url)}" target="_blank" rel="noopener noreferrer">移动版</a>\n'
                 html += '            </div>\n'
 
             html += '        </div>\n\n'

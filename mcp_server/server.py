@@ -1117,7 +1117,7 @@ async def send_notification(
 def run_server(
     project_root: Optional[str] = None,
     transport: str = 'stdio',
-    host: str = '0.0.0.0',
+    host: str = '127.0.0.1',
     port: int = 3333
 ):
     """
@@ -1126,7 +1126,7 @@ def run_server(
     Args:
         project_root: 项目根目录路径
         transport: 传输模式，'stdio' 或 'http'
-        host: HTTP模式的监听地址，默认 0.0.0.0
+        host: HTTP模式的监听地址，默认 127.0.0.1（服务无鉴权，仅本机可访问）
         port: HTTP模式的监听端口，默认 3333
     """
     # 初始化工具实例
@@ -1145,6 +1145,8 @@ def run_server(
     elif transport == 'http':
         print(f"  协议: MCP over HTTP (生产环境)")
         print(f"  服务器监听: {host}:{port}")
+        if host not in ('127.0.0.1', 'localhost', '::1'):
+            print("  ⚠️ 警告: 服务未提供鉴权，监听非本机地址会将全部工具暴露给网络访问")
 
     if project_root:
         print(f"  项目目录: {project_root}")
@@ -1233,8 +1235,8 @@ if __name__ == '__main__':
     )
     parser.add_argument(
         '--host',
-        default='0.0.0.0',
-        help='HTTP模式的监听地址，默认 0.0.0.0'
+        default='127.0.0.1',
+        help='HTTP模式的监听地址，默认 127.0.0.1（服务无鉴权，绑定 0.0.0.0 会暴露给网络）'
     )
     parser.add_argument(
         '--port',

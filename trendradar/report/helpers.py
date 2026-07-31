@@ -31,6 +31,33 @@ def clean_title(title: str) -> str:
     return cleaned_title
 
 
+SAFE_URL_SCHEMES = ("http://", "https://")
+
+
+def sanitize_url(url: str) -> str:
+    """过滤不安全的链接协议
+
+    仅允许 http/https 链接，其余（如 javascript:、data:）返回空字符串。
+
+    Args:
+        url: 原始链接
+
+    Returns:
+        安全的链接，不安全时返回空字符串
+    """
+    if not isinstance(url, str):
+        return ""
+
+    cleaned = url.strip().replace("\x00", "")
+    if not cleaned:
+        return ""
+
+    if cleaned.lower().startswith(SAFE_URL_SCHEMES):
+        return cleaned
+
+    return ""
+
+
 def html_escape(text: str) -> str:
     """HTML特殊字符转义
 

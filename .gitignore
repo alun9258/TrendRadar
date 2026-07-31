@@ -1,0 +1,24 @@
+# 环境变量与密钥（请勿提交真实凭证）
+.env
+.env.*
+!.env.example
+docker/.env.local
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# 运行产物
+*.log
+
+# 编辑器/系统
+.idea/
+.vscode/
+.DS_Store
