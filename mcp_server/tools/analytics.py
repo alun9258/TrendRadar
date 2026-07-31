@@ -24,7 +24,7 @@ from ..utils.validators import (
     validate_date_range,
     validate_threshold
 )
-from ..utils.errors import MCPError, InvalidParameterError, DataNotFoundError
+from ..utils.errors import MCPError, InvalidParameterError, DataNotFoundError, internal_error_response
 
 
 # 权重配置 mtime 缓存（避免重复读取同一配置文件）
@@ -167,13 +167,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def analyze_topic_trend_unified(
         self,
@@ -255,13 +249,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def get_topic_trend_analysis(
         self,
@@ -414,13 +402,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def compare_platforms(
         self,
@@ -538,13 +520,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def analyze_keyword_cooccurrence(
         self,
@@ -646,13 +622,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def analyze_sentiment(
         self,
@@ -834,13 +804,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def _create_sentiment_analysis_prompt(
         self,
@@ -1041,13 +1005,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def search_by_entity(
         self,
@@ -1172,13 +1130,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def generate_summary_report(
         self,
@@ -1352,13 +1304,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def get_platform_activity_stats(
         self,
@@ -1479,13 +1425,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def analyze_topic_lifecycle(
         self,
@@ -1637,13 +1577,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def detect_viral_topics(
         self,
@@ -1776,13 +1710,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def predict_trending_topics(
         self,
@@ -1943,13 +1871,7 @@ class AnalyticsTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     # ==================== 辅助方法 ====================
 
@@ -2169,7 +2091,7 @@ class AnalyticsTools:
         except MCPError as e:
             return {"success": False, "error": e.to_dict()}
         except Exception as e:
-            return {"success": False, "error": {"code": "INTERNAL_ERROR", "message": str(e)}}
+            return internal_error_response(e)
 
     def _aggregate_similar_news(
         self,
@@ -2401,7 +2323,7 @@ class AnalyticsTools:
         except MCPError as e:
             return {"success": False, "error": e.to_dict()}
         except Exception as e:
-            return {"success": False, "error": {"code": "INTERNAL_ERROR", "message": str(e)}}
+            return internal_error_response(e)
 
     def _parse_period(self, period: Union[Dict[str, str], str]) -> Optional[tuple]:
         """解析时间段为日期范围元组"""

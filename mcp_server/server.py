@@ -20,7 +20,7 @@ from .tools.storage_sync import StorageSyncTools
 from .tools.article_reader import ArticleReaderTools
 from .tools.notification import NotificationTools
 from .utils.date_parser import DateParser
-from .utils.errors import MCPError
+from .utils.errors import MCPError, internal_error_response
 
 
 # 创建 FastMCP 2.0 应用
@@ -175,13 +175,7 @@ async def resolve_date_range(
             "error": e.to_dict()
         }, ensure_ascii=False, indent=2)
     except Exception as e:
-        return json.dumps({
-            "success": False,
-            "error": {
-                "code": "INTERNAL_ERROR",
-                "message": str(e)
-            }
-        }, ensure_ascii=False, indent=2)
+        return json.dumps(internal_error_response(e), ensure_ascii=False, indent=2)
 
 
 # ==================== 数据查询工具 ====================

@@ -8,7 +8,7 @@ from typing import Dict, Optional, Any, TypedDict
 
 from ..services.data_service import DataService
 from ..utils.validators import validate_config_section
-from ..utils.errors import MCPError
+from ..utils.errors import MCPError, internal_error_response
 
 
 class ErrorInfo(TypedDict, total=False):
@@ -75,9 +75,11 @@ class ConfigManagementTools:
                 error=e.to_dict()
             )
         except Exception as e:
+            error = internal_error_response(e)["error"]
+            error["suggestion"] = "请查看服务日志获取详细信息"
             return ConfigResult(
                 success=False,
                 config=None,
                 section=None,
-                error={"code": "INTERNAL_ERROR", "message": str(e), "suggestion": "请查看服务日志获取详细信息"}
+                error=error
             )

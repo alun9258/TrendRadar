@@ -17,7 +17,7 @@ from ..utils.validators import (
     validate_date_query,
     normalize_date_range
 )
-from ..utils.errors import MCPError
+from ..utils.errors import MCPError, internal_error_response
 
 
 class DataQueryTools:
@@ -84,13 +84,7 @@ class DataQueryTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def search_news_by_keyword(
         self,
@@ -148,13 +142,7 @@ class DataQueryTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def get_trending_topics(
         self,
@@ -221,13 +209,7 @@ class DataQueryTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def get_news_by_date(
         self,
@@ -309,13 +291,7 @@ class DataQueryTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     # ========================================
     # RSS 数据查询方法
@@ -368,13 +344,7 @@ class DataQueryTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def search_rss(
         self,
@@ -431,13 +401,7 @@ class DataQueryTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def get_rss_feeds_status(self) -> Dict:
         """
@@ -460,11 +424,5 @@ class DataQueryTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 

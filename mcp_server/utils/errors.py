@@ -4,7 +4,9 @@
 定义MCP Server使用的所有自定义异常类型。
 """
 
-from typing import Optional, List, Callable
+import sys
+import traceback
+from typing import Any, Dict, Optional, List, Callable
 
 
 # ==================== 延迟加载支持的平台列表 ====================
@@ -111,3 +113,19 @@ class FileParseError(MCPError):
             code="FILE_PARSE_ERROR",
             suggestion="请检查文件格式是否正确"
         )
+
+
+def internal_error_response(exc: BaseException) -> Dict[str, Any]:
+    """构建 INTERNAL_ERROR 响应，并将完整堆栈写入 stderr
+
+    stdio 模式下 stdout 属于 MCP 协议，因此日志只能输出到 stderr。
+    """
+    print(f"[MCP] 未捕获的内部错误: {type(exc).__name__}: {exc}", file=sys.stderr)
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    return {
+        "success": False,
+        "error": {
+            "code": "INTERNAL_ERROR",
+            "message": str(exc)
+        }
+    }

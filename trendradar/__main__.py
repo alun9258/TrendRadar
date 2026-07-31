@@ -9,6 +9,8 @@ TrendRadar 主程序
 import argparse
 import os
 import re
+import sys
+import traceback
 import webbrowser
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
@@ -33,7 +35,7 @@ def _parse_version(version_str: str) -> Tuple[int, int, int]:
         if len(parts) >= 3:
             return int(parts[0]), int(parts[1]), int(parts[2])
         return 0, 0, 0
-    except:
+    except (AttributeError, ValueError):
         return 0, 0, 0
 
 
@@ -441,7 +443,6 @@ class NewsAnalyzer:
         except Exception as e:
             print(f"[AI] 准备 {ai_mode} 模式数据时出错: {e}")
             if self.ctx.config.get("DEBUG", False):
-                import traceback
                 traceback.print_exc()
             return [], None
 
@@ -560,7 +561,6 @@ class NewsAnalyzer:
 
             return result
         except Exception as e:
-            import traceback
             error_type = type(e).__name__
             error_msg = str(e)
             # 截断过长的错误消息
@@ -568,7 +568,6 @@ class NewsAnalyzer:
                 error_msg = error_msg[:200] + "..."
             print(f"[AI] 分析出错 ({error_type}): {error_msg}")
             # 详细错误日志到 stderr
-            import sys
             print(f"[AI] 详细错误堆栈:", file=sys.stderr)
             traceback.print_exc(file=sys.stderr)
             return AIAnalysisResult(success=False, error=f"{error_type}: {error_msg}")
@@ -1026,6 +1025,10 @@ class NewsAnalyzer:
         # 保存到存储后端（SQLite）
         if self.storage_manager.save_news_data(news_data):
             print(f"数据已保存到存储后端: {self.storage_manager.backend_name}")
+        else:
+            raise RuntimeError(
+                f"数据保存到存储后端失败: {self.storage_manager.backend_name}"
+            )
 
         # 保存 TXT 快照（如果启用）
         txt_file = self.storage_manager.save_txt_snapshot(news_data)
@@ -1651,8 +1654,7 @@ class NewsAnalyzer:
 
         except Exception as e:
             print(f"分析流程执行出错: {e}")
-            if self.ctx.config.get("DEBUG", False):
-                raise
+            raise
         finally:
             # 清理资源（包括过期数据清理和数据库连接关闭）
             self.ctx.cleanup()
@@ -1719,10 +1721,13 @@ def main():
         print("  • config/config.yaml")
         print("  • config/frequency_words.txt")
         print("\n参考项目文档进行正确配置")
+        sys.exit(1)
     except Exception as e:
         print(f"❌ 程序运行错误: {e}")
         if debug_mode:
             raise
+        traceback.print_exc(file=sys.stderr)
+        sys.exit(1)
 
 
 def _handle_status_commands(config: Dict, args) -> None:

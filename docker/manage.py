@@ -187,8 +187,8 @@ def show_status():
                     with open(file_path, 'r') as f:
                         crontab_content = f.read().strip()
                         print(f"         内容: {crontab_content}")
-                except:
-                    pass
+                except OSError as e:
+                    print(f"         读取失败: {e}")
         else:
             print(f"    ❌ {description}: 不存在")
 
@@ -470,8 +470,8 @@ def start_webserver():
             print(f"  ⚠️ 清理旧的 PID 文件: {e}")
             try:
                 os.remove(WEBSERVER_PID_FILE)
-            except:
-                pass
+            except OSError as remove_error:
+                print(f"  ⚠️ 删除 PID 文件失败: {remove_error}")
 
     # 检查目录是否存在
     if not Path(WEBSERVER_DIR).exists():
@@ -548,8 +548,8 @@ def stop_webserver():
         # 尝试清理 PID 文件
         try:
             os.remove(WEBSERVER_PID_FILE)
-        except:
-            pass
+        except OSError as remove_error:
+            print(f"  ⚠️ 删除 PID 文件失败: {remove_error}")
 
 
 def webserver_status():

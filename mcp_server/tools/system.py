@@ -9,7 +9,7 @@ from typing import Dict, List, Optional
 
 from ..services.data_service import DataService
 from ..utils.validators import validate_platforms
-from ..utils.errors import MCPError, CrawlTaskError
+from ..utils.errors import MCPError, CrawlTaskError, internal_error_response
 
 
 class SystemManagementTools:
@@ -60,13 +60,7 @@ class SystemManagementTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def trigger_crawl(self, platforms: Optional[List[str]] = None, save_to_local: bool = False, include_url: bool = False) -> Dict:
         """
@@ -414,7 +408,7 @@ class SystemManagementTools:
                 if len(parts) != 3:
                     raise ValueError("版本号格式不正确")
                 return int(parts[0]), int(parts[1]), int(parts[2])
-            except:
+            except (AttributeError, ValueError):
                 return 0, 0, 0
 
         def check_single_version(
@@ -552,10 +546,4 @@ class SystemManagementTools:
                 }
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
