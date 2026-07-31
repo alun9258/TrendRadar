@@ -302,6 +302,37 @@ class NotificationDispatcher:
 
         return any(results) if results else False
 
+    @staticmethod
+    def _prepare_region_data(
+        report_data: Dict,
+        display_regions: Optional[Dict],
+        rss_items: Optional[List[Dict]],
+        rss_new_items: Optional[List[Dict]],
+        ai_analysis: Optional[AIAnalysisResult],
+        standalone_data: Optional[Dict],
+    ) -> tuple:
+        """
+        根据展示区开关过滤各渠道的推送数据
+
+        Returns:
+            tuple: (处理后的 report_data, 传给发送函数的展示区相关参数)
+        """
+        display_regions = display_regions or {}
+        # 根据区域开关决定是否发送对应内容
+        if not display_regions.get("HOTLIST", True):
+            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+
+        region_kwargs = {
+            "rss_items": rss_items if display_regions.get("RSS", True) else None,
+            "rss_new_items": rss_new_items if display_regions.get("RSS", True) else None,
+            "ai_analysis": ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
+            "display_regions": display_regions,
+            "standalone_data": (
+                standalone_data if display_regions.get("STANDALONE", False) else None
+            ),
+        }
+        return report_data, region_kwargs
+
     def _send_feishu(
         self,
         report_data: Dict,
@@ -316,10 +347,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到飞书（多账号，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        # 根据区域开关决定是否发送对应内容
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         return self._send_to_multi_accounts(
             channel_name="飞书",
@@ -336,11 +366,7 @@ class NotificationDispatcher:
                 batch_interval=self.config.get("BATCH_SEND_INTERVAL", 1.0),
                 split_content_func=self.split_content_func,
                 get_time_func=self.get_time_func,
-                rss_items=rss_items if display_regions.get("RSS", True) else None,
-                rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                display_regions=display_regions,
-                standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                **region_kwargs,
             ),
         )
 
@@ -358,9 +384,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到钉钉（多账号，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         return self._send_to_multi_accounts(
             channel_name="钉钉",
@@ -376,11 +402,7 @@ class NotificationDispatcher:
                 batch_size=self.config.get("DINGTALK_BATCH_SIZE", 20000),
                 batch_interval=self.config.get("BATCH_SEND_INTERVAL", 1.0),
                 split_content_func=self.split_content_func,
-                rss_items=rss_items if display_regions.get("RSS", True) else None,
-                rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                display_regions=display_regions,
-                standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                **region_kwargs,
             ),
         )
 
@@ -398,9 +420,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到企业微信（多账号，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         return self._send_to_multi_accounts(
             channel_name="企业微信",
@@ -417,11 +439,7 @@ class NotificationDispatcher:
                 batch_interval=self.config.get("BATCH_SEND_INTERVAL", 1.0),
                 msg_type=self.config.get("WEWORK_MSG_TYPE", "markdown"),
                 split_content_func=self.split_content_func,
-                rss_items=rss_items if display_regions.get("RSS", True) else None,
-                rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                display_regions=display_regions,
-                standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                **region_kwargs,
             ),
         )
 
@@ -439,9 +457,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到 Telegram（多账号，需验证 token 和 chat_id 配对，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         telegram_tokens = parse_multi_account_config(self.config["TELEGRAM_BOT_TOKEN"])
         telegram_chat_ids = parse_multi_account_config(self.config["TELEGRAM_CHAT_ID"])
@@ -480,11 +498,7 @@ class NotificationDispatcher:
                     batch_size=self.config.get("MESSAGE_BATCH_SIZE", 4000),
                     batch_interval=self.config.get("BATCH_SEND_INTERVAL", 1.0),
                     split_content_func=self.split_content_func,
-                    rss_items=rss_items if display_regions.get("RSS", True) else None,
-                    rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                    ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                    display_regions=display_regions,
-                    standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                    **region_kwargs,
                 )
                 results.append(result)
 
@@ -504,9 +518,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到 ntfy（多账号，需验证 topic 和 token 配对，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         ntfy_server_url = self.config["NTFY_SERVER_URL"]
         ntfy_topics = parse_multi_account_config(self.config["NTFY_TOPIC"])
@@ -544,11 +558,7 @@ class NotificationDispatcher:
                     account_label=account_label,
                     batch_size=3800,
                     split_content_func=self.split_content_func,
-                    rss_items=rss_items if display_regions.get("RSS", True) else None,
-                    rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                    ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                    display_regions=display_regions,
-                    standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                    **region_kwargs,
                 )
                 results.append(result)
 
@@ -568,9 +578,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到 Bark（多账号，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         return self._send_to_multi_accounts(
             channel_name="Bark",
@@ -586,11 +596,7 @@ class NotificationDispatcher:
                 batch_size=self.config.get("BARK_BATCH_SIZE", 3600),
                 batch_interval=self.config.get("BATCH_SEND_INTERVAL", 1.0),
                 split_content_func=self.split_content_func,
-                rss_items=rss_items if display_regions.get("RSS", True) else None,
-                rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                display_regions=display_regions,
-                standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                **region_kwargs,
             ),
         )
 
@@ -608,9 +614,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到 Slack（多账号，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         return self._send_to_multi_accounts(
             channel_name="Slack",
@@ -626,11 +632,7 @@ class NotificationDispatcher:
                 batch_size=self.config.get("SLACK_BATCH_SIZE", 4000),
                 batch_interval=self.config.get("BATCH_SEND_INTERVAL", 1.0),
                 split_content_func=self.split_content_func,
-                rss_items=rss_items if display_regions.get("RSS", True) else None,
-                rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                display_regions=display_regions,
-                standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                **region_kwargs,
             ),
         )
 
@@ -648,9 +650,9 @@ class NotificationDispatcher:
         standalone_data: Optional[Dict] = None,
     ) -> bool:
         """发送到通用 Webhook（多账号，支持热榜+RSS合并+AI分析+独立展示区）"""
-        display_regions = display_regions or {}
-        if not display_regions.get("HOTLIST", True):
-            report_data = {"stats": [], "failed_ids": [], "new_titles": [], "id_to_name": {}}
+        report_data, region_kwargs = self._prepare_region_data(
+            report_data, display_regions, rss_items, rss_new_items, ai_analysis, standalone_data
+        )
 
         urls = parse_multi_account_config(self.config.get("GENERIC_WEBHOOK_URL", ""))
         templates = parse_multi_account_config(self.config.get("GENERIC_WEBHOOK_TEMPLATE", ""))
@@ -686,11 +688,7 @@ class NotificationDispatcher:
                 batch_size=self.config.get("MESSAGE_BATCH_SIZE", 4000),
                 batch_interval=self.config.get("BATCH_SEND_INTERVAL", 1.0),
                 split_content_func=self.split_content_func,
-                rss_items=rss_items if display_regions.get("RSS", True) else None,
-                rss_new_items=rss_new_items if display_regions.get("RSS", True) else None,
-                ai_analysis=ai_analysis if display_regions.get("AI_ANALYSIS", True) else None,
-                display_regions=display_regions,
-                standalone_data=standalone_data if display_regions.get("STANDALONE", False) else None,
+                **region_kwargs,
             )
             results.append(result)
 

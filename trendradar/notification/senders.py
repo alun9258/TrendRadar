@@ -24,26 +24,20 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr, formatdate, make_msgid
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Optional
 from urllib.parse import urlparse
 
 import requests
 
-from .batch import add_batch_headers, get_max_batch_header_size
 from .formatters import convert_markdown_to_mrkdwn, strip_markdown
-
-
-def _render_ai_analysis(ai_analysis: Any, channel: str) -> str:
-    """渲染 AI 分析内容为指定渠道格式"""
-    if not ai_analysis:
-        return ""
-
-    try:
-        from trendradar.ai.formatter import get_ai_analysis_renderer
-        renderer = get_ai_analysis_renderer(channel)
-        return renderer(ai_analysis)
-    except ImportError:
-        return ""
+from .send_utils import (
+    build_log_prefix,
+    build_proxies,
+    prepare_ai_content,
+    prepare_batches,
+    send_batches,
+    send_batches_reversed,
+)
 
 
 # === SMTP 邮件配置 ===
@@ -114,96 +108,58 @@ def send_to_feishu(
     Returns:
         bool: 发送是否成功
     """
-    headers = {"Content-Type": "application/json"}
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "feishu")
 
-    # 日志前缀
-    log_prefix = f"飞书{account_label}" if account_label else "飞书"
-
-    # 渲染 AI 分析内容（如果有）
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        ai_content = _render_ai_analysis(ai_analysis, "feishu")
-        # 提取 AI 分析统计数据（只要 AI 分析成功就显示）
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-                "ai_mode": getattr(ai_analysis, "ai_mode", ""),
-            }
-
-    # 预留批次头部空间，避免添加头部后超限
-    header_reserve = get_max_batch_header_size("feishu")
-    batches = split_content_func(
+    batches = prepare_batches(
+        split_content_func,
         report_data,
         "feishu",
         update_info,
-        max_bytes=batch_size - header_reserve,
+        batch_size=batch_size,
         mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
     )
 
-    # 统一添加批次头部（已预留空间，不会超限）
-    batches = add_batch_headers(batches, "feishu", batch_size)
+    def check_response(response: requests.Response) -> Optional[str]:
+        if response.status_code != 200:
+            return f"状态码：{response.status_code}"
+        result = response.json()
+        # 检查飞书的响应状态
+        if result.get("StatusCode") == 0 or result.get("code") == 0:
+            return None
+        error_msg = result.get("msg") or result.get("StatusMessage", "未知错误")
+        return f"错误：{error_msg}"
 
-    print(f"{log_prefix}消息分为 {len(batches)} 批次发送 [{report_type}]")
-
-    # 逐批发送
-    for i, batch_content in enumerate(batches, 1):
-        content_size = len(batch_content.encode("utf-8"))
-        print(
-            f"发送{log_prefix}第 {i}/{len(batches)} 批次，大小：{content_size} 字节 [{report_type}]"
-        )
-
+    return send_batches(
+        batches,
+        webhook_url,
+        log_prefix=build_log_prefix("飞书", account_label),
+        report_type=report_type,
         # 飞书 webhook 只显示 content.text，所有信息都整合到 text 中
-        payload = {
+        build_payload=lambda content: {
             "msg_type": "text",
-            "content": {
-                "text": batch_content,
-            },
-        }
+            "content": {"text": content},
+        },
+        check_response=check_response,
+        headers={"Content-Type": "application/json"},
+        proxies=build_proxies(proxy_url),
+        batch_interval=batch_interval,
+    )
 
-        try:
-            response = requests.post(
-                webhook_url, headers=headers, json=payload, proxies=proxies, timeout=30
-            )
-            if response.status_code == 200:
-                result = response.json()
-                # 检查飞书的响应状态
-                if result.get("StatusCode") == 0 or result.get("code") == 0:
-                    print(f"{log_prefix}第 {i}/{len(batches)} 批次发送成功 [{report_type}]")
-                    # 批次间间隔
-                    if i < len(batches):
-                        time.sleep(batch_interval)
-                else:
-                    error_msg = result.get("msg") or result.get("StatusMessage", "未知错误")
-                    print(
-                        f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，错误：{error_msg}"
-                    )
-                    return False
-            else:
-                print(
-                    f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
-                )
-                return False
-        except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
-            return False
 
-    print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
-
-    return True
+def _check_errcode_response(response: requests.Response) -> Optional[str]:
+    """校验钉钉/企业微信风格的响应（errcode + errmsg）"""
+    if response.status_code != 200:
+        return f"状态码：{response.status_code}"
+    result = response.json()
+    if result.get("errcode") == 0:
+        return None
+    return f"错误：{result.get('errmsg')}"
 
 
 def send_to_dingtalk(
@@ -244,94 +200,40 @@ def send_to_dingtalk(
     Returns:
         bool: 发送是否成功
     """
-    headers = {"Content-Type": "application/json"}
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "dingtalk")
 
-    # 日志前缀
-    log_prefix = f"钉钉{account_label}" if account_label else "钉钉"
-
-    # 渲染 AI 分析内容（如果有）
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        ai_content = _render_ai_analysis(ai_analysis, "dingtalk")
-        # 提取 AI 分析统计数据（只要 AI 分析成功就显示）
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-                "ai_mode": getattr(ai_analysis, "ai_mode", ""),
-            }
-
-    # 预留批次头部空间，避免添加头部后超限
-    header_reserve = get_max_batch_header_size("dingtalk")
-    batches = split_content_func(
+    batches = prepare_batches(
+        split_content_func,
         report_data,
         "dingtalk",
         update_info,
-        max_bytes=batch_size - header_reserve,
+        batch_size=batch_size,
         mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
     )
 
-    # 统一添加批次头部（已预留空间，不会超限）
-    batches = add_batch_headers(batches, "dingtalk", batch_size)
-
-    print(f"{log_prefix}消息分为 {len(batches)} 批次发送 [{report_type}]")
-
-    # 逐批发送
-    for i, batch_content in enumerate(batches, 1):
-        content_size = len(batch_content.encode("utf-8"))
-        print(
-            f"发送{log_prefix}第 {i}/{len(batches)} 批次，大小：{content_size} 字节 [{report_type}]"
-        )
-
-        payload = {
+    return send_batches(
+        batches,
+        webhook_url,
+        log_prefix=build_log_prefix("钉钉", account_label),
+        report_type=report_type,
+        build_payload=lambda content: {
             "msgtype": "markdown",
             "markdown": {
                 "title": f"TrendRadar 热点分析报告 - {report_type}",
-                "text": batch_content,
+                "text": content,
             },
-        }
-
-        try:
-            response = requests.post(
-                webhook_url, headers=headers, json=payload, proxies=proxies, timeout=30
-            )
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("errcode") == 0:
-                    print(f"{log_prefix}第 {i}/{len(batches)} 批次发送成功 [{report_type}]")
-                    # 批次间间隔
-                    if i < len(batches):
-                        time.sleep(batch_interval)
-                else:
-                    print(
-                        f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，错误：{result.get('errmsg')}"
-                    )
-                    return False
-            else:
-                print(
-                    f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
-                )
-                return False
-        except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
-            return False
-
-    print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
-
-    return True
+        },
+        check_response=_check_errcode_response,
+        headers={"Content-Type": "application/json"},
+        proxies=build_proxies(proxy_url),
+        batch_interval=batch_interval,
+    )
 
 
 def send_to_wework(
@@ -374,13 +276,7 @@ def send_to_wework(
     Returns:
         bool: 发送是否成功
     """
-    headers = {"Content-Type": "application/json"}
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
-
-    # 日志前缀
-    log_prefix = f"企业微信{account_label}" if account_label else "企业微信"
+    log_prefix = build_log_prefix("企业微信", account_label)
 
     # 获取消息类型配置（markdown 或 text）
     is_text_mode = msg_type.lower() == "text"
@@ -393,84 +289,42 @@ def send_to_wework(
     # text 模式使用 wework_text，markdown 模式使用 wework
     header_format_type = "wework_text" if is_text_mode else "wework"
 
-    # 渲染 AI 分析内容（如果有）
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        ai_content = _render_ai_analysis(ai_analysis, "wework")
-        # 提取 AI 分析统计数据（只要 AI 分析成功就显示）
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-                "ai_mode": getattr(ai_analysis, "ai_mode", ""),
-            }
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "wework")
 
-    # 获取分批内容，预留批次头部空间
-    header_reserve = get_max_batch_header_size(header_format_type)
-    batches = split_content_func(
-        report_data, "wework", update_info, max_bytes=batch_size - header_reserve, mode=mode,
+    batches = prepare_batches(
+        split_content_func,
+        report_data,
+        "wework",
+        update_info,
+        batch_size=batch_size,
+        mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
+        header_format_type=header_format_type,
     )
 
-    # 统一添加批次头部（已预留空间，不会超限）
-    batches = add_batch_headers(batches, header_format_type, batch_size)
-
-    print(f"{log_prefix}消息分为 {len(batches)} 批次发送 [{report_type}]")
-
-    # 逐批发送
-    for i, batch_content in enumerate(batches, 1):
-        # 根据消息类型构建 payload
+    def build_payload(content: str) -> Dict:
+        # text 模式去除 markdown 语法后作为纯文本发送
         if is_text_mode:
-            # text 格式：去除 markdown 语法
-            plain_content = strip_markdown(batch_content)
-            payload = {"msgtype": "text", "text": {"content": plain_content}}
-            content_size = len(plain_content.encode("utf-8"))
-        else:
-            # markdown 格式：保持原样
-            payload = {"msgtype": "markdown", "markdown": {"content": batch_content}}
-            content_size = len(batch_content.encode("utf-8"))
+            return {"msgtype": "text", "text": {"content": content}}
+        return {"msgtype": "markdown", "markdown": {"content": content}}
 
-        print(
-            f"发送{log_prefix}第 {i}/{len(batches)} 批次，大小：{content_size} 字节 [{report_type}]"
-        )
-
-        try:
-            response = requests.post(
-                webhook_url, headers=headers, json=payload, proxies=proxies, timeout=30
-            )
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("errcode") == 0:
-                    print(f"{log_prefix}第 {i}/{len(batches)} 批次发送成功 [{report_type}]")
-                    # 批次间间隔
-                    if i < len(batches):
-                        time.sleep(batch_interval)
-                else:
-                    print(
-                        f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，错误：{result.get('errmsg')}"
-                    )
-                    return False
-            else:
-                print(
-                    f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
-                )
-                return False
-        except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
-            return False
-
-    print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
-
-    return True
+    return send_batches(
+        batches,
+        webhook_url,
+        log_prefix=log_prefix,
+        report_type=report_type,
+        build_payload=build_payload,
+        check_response=_check_errcode_response,
+        headers={"Content-Type": "application/json"},
+        proxies=build_proxies(proxy_url),
+        batch_interval=batch_interval,
+        transform_content=strip_markdown if is_text_mode else None,
+    )
 
 
 def send_to_telegram(
@@ -513,91 +367,47 @@ def send_to_telegram(
     Returns:
         bool: 发送是否成功
     """
-    headers = {"Content-Type": "application/json"}
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "telegram")
 
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
-
-    # 日志前缀
-    log_prefix = f"Telegram{account_label}" if account_label else "Telegram"
-
-    # 渲染 AI 分析内容（如果有）
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        ai_content = _render_ai_analysis(ai_analysis, "telegram")
-        # 提取 AI 分析统计数据（只要 AI 分析成功就显示）
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-                "ai_mode": getattr(ai_analysis, "ai_mode", ""),
-            }
-
-    # 获取分批内容，预留批次头部空间
-    header_reserve = get_max_batch_header_size("telegram")
-    batches = split_content_func(
-        report_data, "telegram", update_info, max_bytes=batch_size - header_reserve, mode=mode,
+    batches = prepare_batches(
+        split_content_func,
+        report_data,
+        "telegram",
+        update_info,
+        batch_size=batch_size,
+        mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
     )
 
-    # 统一添加批次头部（已预留空间，不会超限）
-    batches = add_batch_headers(batches, "telegram", batch_size)
+    def check_response(response: requests.Response) -> Optional[str]:
+        if response.status_code != 200:
+            return f"状态码：{response.status_code}"
+        result = response.json()
+        if result.get("ok"):
+            return None
+        return f"错误：{result.get('description')}"
 
-    print(f"{log_prefix}消息分为 {len(batches)} 批次发送 [{report_type}]")
-
-    # 逐批发送
-    for i, batch_content in enumerate(batches, 1):
-        content_size = len(batch_content.encode("utf-8"))
-        print(
-            f"发送{log_prefix}第 {i}/{len(batches)} 批次，大小：{content_size} 字节 [{report_type}]"
-        )
-
-        payload = {
+    return send_batches(
+        batches,
+        f"https://api.telegram.org/bot{bot_token}/sendMessage",
+        log_prefix=build_log_prefix("Telegram", account_label),
+        report_type=report_type,
+        build_payload=lambda content: {
             "chat_id": chat_id,
-            "text": batch_content,
+            "text": content,
             "parse_mode": "HTML",
             "disable_web_page_preview": True,
-        }
-
-        try:
-            response = requests.post(
-                url, headers=headers, json=payload, proxies=proxies, timeout=30
-            )
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("ok"):
-                    print(f"{log_prefix}第 {i}/{len(batches)} 批次发送成功 [{report_type}]")
-                    # 批次间间隔
-                    if i < len(batches):
-                        time.sleep(batch_interval)
-                else:
-                    print(
-                        f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，错误：{result.get('description')}"
-                    )
-                    return False
-            else:
-                print(
-                    f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
-                )
-                return False
-        except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
-            return False
-
-    print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
-
-    return True
+        },
+        check_response=check_response,
+        headers={"Content-Type": "application/json"},
+        proxies=build_proxies(proxy_url),
+        batch_interval=batch_interval,
+    )
 
 
 def send_to_email(
@@ -799,8 +609,7 @@ def send_to_ntfy(
     Returns:
         bool: 发送是否成功
     """
-    # 日志前缀
-    log_prefix = f"ntfy{account_label}" if account_label else "ntfy"
+    log_prefix = build_log_prefix("ntfy", account_label)
 
     # 避免 HTTP header 编码问题
     report_type_en_map = {
@@ -829,138 +638,80 @@ def send_to_ntfy(
         base_url = f"https://{base_url}"
     url = f"{base_url}/{topic}"
 
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
+    proxies = build_proxies(proxy_url)
 
-    # 渲染 AI 分析内容（如果有），合并到主内容中
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        ai_content = _render_ai_analysis(ai_analysis, "ntfy")
-        # 提取 AI 分析统计数据（只要 AI 分析成功就显示）
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-                "ai_mode": getattr(ai_analysis, "ai_mode", ""),
-            }
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "ntfy")
 
-    # 获取分批内容，预留批次头部空间
-    header_reserve = get_max_batch_header_size("ntfy")
-    batches = split_content_func(
-        report_data, "ntfy", update_info, max_bytes=batch_size - header_reserve, mode=mode,
+    batches = prepare_batches(
+        split_content_func,
+        report_data,
+        "ntfy",
+        update_info,
+        batch_size=batch_size,
+        mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
     )
 
-    # 统一添加批次头部（已预留空间，不会超限）
-    batches = add_batch_headers(batches, "ntfy", batch_size)
-
-    total_batches = len(batches)
-    print(f"{log_prefix}消息分为 {total_batches} 批次发送 [{report_type}]")
-
-    # 反转批次顺序，使得在ntfy客户端显示时顺序正确
-    # ntfy显示最新消息在上面，所以我们从最后一批开始推送
-    reversed_batches = list(reversed(batches))
-
-    print(f"{log_prefix}将按反向顺序推送（最后批次先推送），确保客户端显示顺序正确")
-
-    # 逐批发送（反向顺序）
-    success_count = 0
-    for idx, batch_content in enumerate(reversed_batches, 1):
-        # 计算正确的批次编号（用户视角的编号）
-        actual_batch_num = total_batches - idx + 1
-
-        content_size = len(batch_content.encode("utf-8"))
-        print(
-            f"发送{log_prefix}第 {actual_batch_num}/{total_batches} 批次（推送顺序: {idx}/{total_batches}），大小：{content_size} 字节 [{report_type}]"
-        )
-
-        # 检查消息大小，确保不超过4KB
-        if content_size > 4096:
-            print(f"警告：{log_prefix}第 {actual_batch_num} 批次消息过大（{content_size} 字节），可能被拒绝")
-
+    def send_batch(content: str, batch_num: int, total_batches: int) -> bool:
         # 更新 headers 的批次标识
         current_headers = headers.copy()
         if total_batches > 1:
-            current_headers["Title"] = f"{report_type_en} ({actual_batch_num}/{total_batches})"
+            current_headers["Title"] = f"{report_type_en} ({batch_num}/{total_batches})"
 
-        try:
-            response = requests.post(
+        def post() -> requests.Response:
+            return requests.post(
                 url,
                 headers=current_headers,
-                data=batch_content.encode("utf-8"),
+                data=content.encode("utf-8"),
                 proxies=proxies,
                 timeout=30,
             )
 
-            if response.status_code == 200:
-                print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送成功 [{report_type}]")
-                success_count += 1
-                if idx < total_batches:
-                    # 公共服务器建议 2-3 秒，自托管可以更短
-                    interval = 2 if "ntfy.sh" in server_url else 1
-                    time.sleep(interval)
-            elif response.status_code == 429:
-                print(
-                    f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次速率限制 [{report_type}]，等待后重试"
-                )
-                time.sleep(10)  # 等待10秒后重试
-                # 重试一次
-                retry_response = requests.post(
-                    url,
-                    headers=current_headers,
-                    data=batch_content.encode("utf-8"),
-                    proxies=proxies,
-                    timeout=30,
-                )
-                if retry_response.status_code == 200:
-                    print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次重试成功 [{report_type}]")
-                    success_count += 1
-                else:
-                    print(
-                        f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次重试失败，状态码：{retry_response.status_code}"
-                    )
-            elif response.status_code == 413:
-                print(
-                    f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次消息过大被拒绝 [{report_type}]，消息大小：{content_size} 字节"
-                )
-            else:
-                print(
-                    f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
-                )
-                try:
-                    print(f"错误详情：{response.text}")
-                except:
-                    pass
+        response = post()
 
-        except requests.exceptions.ConnectTimeout:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接超时 [{report_type}]")
-        except requests.exceptions.ReadTimeout:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次读取超时 [{report_type}]")
-        except requests.exceptions.ConnectionError as e:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接错误 [{report_type}]：{e}")
-        except Exception as e:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送异常 [{report_type}]：{e}")
+        if response.status_code == 200:
+            print(f"{log_prefix}第 {batch_num}/{total_batches} 批次发送成功 [{report_type}]")
+            return True
 
-    # 判断整体发送是否成功
-    if success_count == total_batches:
-        print(f"{log_prefix}所有 {total_batches} 批次发送完成 [{report_type}]")
-    elif success_count > 0:
-        print(f"{log_prefix}部分发送成功：{success_count}/{total_batches} 批次 [{report_type}]")
-    else:
-        print(f"{log_prefix}发送完全失败 [{report_type}]")
+        if response.status_code == 429:
+            print(
+                f"{log_prefix}第 {batch_num}/{total_batches} 批次速率限制 [{report_type}]，等待后重试"
+            )
+            time.sleep(10)  # 等待10秒后重试一次
+            retry_response = post()
+            if retry_response.status_code == 200:
+                print(f"{log_prefix}第 {batch_num}/{total_batches} 批次重试成功 [{report_type}]")
+                return True
+            print(
+                f"{log_prefix}第 {batch_num}/{total_batches} 批次重试失败，状态码：{retry_response.status_code}"
+            )
+            return False
+
+        if response.status_code == 413:
+            print(
+                f"{log_prefix}第 {batch_num}/{total_batches} 批次消息过大被拒绝 [{report_type}]，消息大小：{len(content.encode('utf-8'))} 字节"
+            )
+            return False
+
+        print(
+            f"{log_prefix}第 {batch_num}/{total_batches} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
+        )
+        print(f"错误详情：{response.text}")
         return False
 
-    return True
+    return send_batches_reversed(
+        batches,
+        log_prefix=log_prefix,
+        report_type=report_type,
+        send_batch=send_batch,
+        # 公共服务器建议 2-3 秒，自托管可以更短
+        batch_interval=lambda: 2 if "ntfy.sh" in server_url else 1,
+    )
 
 
 def send_to_bark(
@@ -1001,12 +752,9 @@ def send_to_bark(
     Returns:
         bool: 发送是否成功
     """
-    # 日志前缀
-    log_prefix = f"Bark{account_label}" if account_label else "Bark"
+    log_prefix = build_log_prefix("Bark", account_label)
 
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
+    proxies = build_proxies(proxy_url)
 
     # 解析 Bark URL，提取 device_key 和 API 端点
     # Bark URL 格式: https://api.day.app/device_key 或 https://bark.day.app/device_key
@@ -1020,121 +768,64 @@ def send_to_bark(
     # 构建正确的 API 端点
     api_endpoint = f"{parsed_url.scheme}://{parsed_url.netloc}/push"
 
-    # 渲染 AI 分析内容（如果有），合并到主内容中
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        ai_content = _render_ai_analysis(ai_analysis, "bark")
-        # 提取 AI 分析统计数据（只要 AI 分析成功就显示）
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-                "ai_mode": getattr(ai_analysis, "ai_mode", ""),
-            }
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "bark")
 
-    # 获取分批内容，预留批次头部空间
-    header_reserve = get_max_batch_header_size("bark")
-    batches = split_content_func(
-        report_data, "bark", update_info, max_bytes=batch_size - header_reserve, mode=mode,
+    batches = prepare_batches(
+        split_content_func,
+        report_data,
+        "bark",
+        update_info,
+        batch_size=batch_size,
+        mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
     )
 
-    # 统一添加批次头部（已预留空间，不会超限）
-    batches = add_batch_headers(batches, "bark", batch_size)
-
-    total_batches = len(batches)
-    print(f"{log_prefix}消息分为 {total_batches} 批次发送 [{report_type}]")
-
-    # 反转批次顺序，使得在Bark客户端显示时顺序正确
-    # Bark显示最新消息在上面，所以我们从最后一批开始推送
-    reversed_batches = list(reversed(batches))
-
-    print(f"{log_prefix}将按反向顺序推送（最后批次先推送），确保客户端显示顺序正确")
-
-    # 逐批发送（反向顺序）
-    success_count = 0
-    for idx, batch_content in enumerate(reversed_batches, 1):
-        # 计算正确的批次编号（用户视角的编号）
-        actual_batch_num = total_batches - idx + 1
-
-        content_size = len(batch_content.encode("utf-8"))
-        print(
-            f"发送{log_prefix}第 {actual_batch_num}/{total_batches} 批次（推送顺序: {idx}/{total_batches}），大小：{content_size} 字节 [{report_type}]"
-        )
-
-        # 检查消息大小（Bark使用APNs，限制4KB）
-        if content_size > 4096:
-            print(
-                f"警告：{log_prefix}第 {actual_batch_num}/{total_batches} 批次消息过大（{content_size} 字节），可能被拒绝"
-            )
-
-        # 构建JSON payload
+    def send_batch(content: str, batch_num: int, total_batches: int) -> bool:
         payload = {
             "title": report_type,
-            "markdown": batch_content,
+            "markdown": content,
             "device_key": device_key,
             "sound": "default",
             "group": "TrendRadar",
             "action": "none",  # 点击推送跳到 APP 不弹出弹框,方便阅读
         }
 
-        try:
-            response = requests.post(
-                api_endpoint,
-                json=payload,
-                proxies=proxies,
-                timeout=30,
+        response = requests.post(
+            api_endpoint,
+            json=payload,
+            proxies=proxies,
+            timeout=30,
+        )
+
+        if response.status_code != 200:
+            print(
+                f"{log_prefix}第 {batch_num}/{total_batches} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
             )
+            print(f"错误详情：{response.text}")
+            return False
 
-            if response.status_code == 200:
-                result = response.json()
-                if result.get("code") == 200:
-                    print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送成功 [{report_type}]")
-                    success_count += 1
-                    # 批次间间隔
-                    if idx < total_batches:
-                        time.sleep(batch_interval)
-                else:
-                    print(
-                        f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送失败 [{report_type}]，错误：{result.get('message', '未知错误')}"
-                    )
-            else:
-                print(
-                    f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送失败 [{report_type}]，状态码：{response.status_code}"
-                )
-                try:
-                    print(f"错误详情：{response.text}")
-                except:
-                    pass
+        result = response.json()
+        if result.get("code") != 200:
+            print(
+                f"{log_prefix}第 {batch_num}/{total_batches} 批次发送失败 [{report_type}]，错误：{result.get('message', '未知错误')}"
+            )
+            return False
 
-        except requests.exceptions.ConnectTimeout:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接超时 [{report_type}]")
-        except requests.exceptions.ReadTimeout:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次读取超时 [{report_type}]")
-        except requests.exceptions.ConnectionError as e:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接错误 [{report_type}]：{e}")
-        except Exception as e:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送异常 [{report_type}]：{e}")
+        print(f"{log_prefix}第 {batch_num}/{total_batches} 批次发送成功 [{report_type}]")
+        return True
 
-    # 判断整体发送是否成功
-    if success_count == total_batches:
-        print(f"{log_prefix}所有 {total_batches} 批次发送完成 [{report_type}]")
-    elif success_count > 0:
-        print(f"{log_prefix}部分发送成功：{success_count}/{total_batches} 批次 [{report_type}]")
-    else:
-        print(f"{log_prefix}发送完全失败 [{report_type}]")
-        return False
-
-    return True
+    return send_batches_reversed(
+        batches,
+        log_prefix=log_prefix,
+        report_type=report_type,
+        send_batch=send_batch,
+        batch_interval=lambda: batch_interval,
+    )
 
 
 def send_to_slack(
@@ -1175,84 +866,43 @@ def send_to_slack(
     Returns:
         bool: 发送是否成功
     """
-    headers = {"Content-Type": "application/json"}
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "slack")
 
-    # 日志前缀
-    log_prefix = f"Slack{account_label}" if account_label else "Slack"
-
-    # 渲染 AI 分析内容（如果有），合并到主内容中
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        ai_content = _render_ai_analysis(ai_analysis, "slack")
-        # 提取 AI 分析统计数据（只要 AI 分析成功就显示）
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-                "ai_mode": getattr(ai_analysis, "ai_mode", ""),
-            }
-
-    # 获取分批内容，预留批次头部空间
-    header_reserve = get_max_batch_header_size("slack")
-    batches = split_content_func(
-        report_data, "slack", update_info, max_bytes=batch_size - header_reserve, mode=mode,
+    batches = prepare_batches(
+        split_content_func,
+        report_data,
+        "slack",
+        update_info,
+        batch_size=batch_size,
+        mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
     )
 
-    # 统一添加批次头部（已预留空间，不会超限）
-    batches = add_batch_headers(batches, "slack", batch_size)
+    def check_response(response: requests.Response) -> Optional[str]:
+        # Slack Incoming Webhooks 成功时返回 "ok" 文本
+        if response.status_code == 200 and response.text == "ok":
+            return None
+        error_msg = response.text if response.text else f"状态码：{response.status_code}"
+        return f"错误：{error_msg}"
 
-    print(f"{log_prefix}消息分为 {len(batches)} 批次发送 [{report_type}]")
-
-    # 逐批发送
-    for i, batch_content in enumerate(batches, 1):
-        # 转换 Markdown 到 mrkdwn 格式
-        mrkdwn_content = convert_markdown_to_mrkdwn(batch_content)
-
-        content_size = len(mrkdwn_content.encode("utf-8"))
-        print(
-            f"发送{log_prefix}第 {i}/{len(batches)} 批次，大小：{content_size} 字节 [{report_type}]"
-        )
-
-        # 构建 Slack payload（使用简单的 text 字段，支持 mrkdwn）
-        payload = {"text": mrkdwn_content}
-
-        try:
-            response = requests.post(
-                webhook_url, headers=headers, json=payload, proxies=proxies, timeout=30
-            )
-
-            # Slack Incoming Webhooks 成功时返回 "ok" 文本
-            if response.status_code == 200 and response.text == "ok":
-                print(f"{log_prefix}第 {i}/{len(batches)} 批次发送成功 [{report_type}]")
-                # 批次间间隔
-                if i < len(batches):
-                    time.sleep(batch_interval)
-            else:
-                error_msg = response.text if response.text else f"状态码：{response.status_code}"
-                print(
-                    f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，错误：{error_msg}"
-                )
-                return False
-        except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
-            return False
-
-    print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
-
-    return True
+    return send_batches(
+        batches,
+        webhook_url,
+        log_prefix=build_log_prefix("Slack", account_label),
+        report_type=report_type,
+        # 使用简单的 text 字段，支持 mrkdwn
+        build_payload=lambda content: {"text": content},
+        check_response=check_response,
+        headers={"Content-Type": "application/json"},
+        proxies=build_proxies(proxy_url),
+        batch_interval=batch_interval,
+        transform_content=convert_markdown_to_mrkdwn,
+    )
 
 
 def send_to_generic_webhook(
@@ -1298,94 +948,62 @@ def send_to_generic_webhook(
     if split_content_func is None:
         raise ValueError("split_content_func is required")
 
-    headers = {"Content-Type": "application/json"}
-    proxies = None
-    if proxy_url:
-        proxies = {"http": proxy_url, "https": proxy_url}
+    log_prefix = build_log_prefix("通用Webhook", account_label)
 
-    # 日志前缀
-    log_prefix = f"通用Webhook{account_label}" if account_label else "通用Webhook"
+    # 通用 Webhook 使用 markdown 格式渲染 AI 分析
+    ai_content, ai_stats = prepare_ai_content(ai_analysis, "wework", include_ai_mode=False)
 
-    # 渲染 AI 分析内容（如果有）
-    ai_content = None
-    ai_stats = None
-    if ai_analysis:
-        # 通用 Webhook 使用 markdown 格式渲染 AI 分析
-        ai_content = _render_ai_analysis(ai_analysis, "wework")
-        # 提取 AI 分析统计数据
-        if getattr(ai_analysis, "success", False):
-            ai_stats = {
-                "total_news": getattr(ai_analysis, "total_news", 0),
-                "analyzed_news": getattr(ai_analysis, "analyzed_news", 0),
-                "max_news_limit": getattr(ai_analysis, "max_news_limit", 0),
-                "hotlist_count": getattr(ai_analysis, "hotlist_count", 0),
-                "rss_count": getattr(ai_analysis, "rss_count", 0),
-            }
-
-    # 获取分批内容
     # 使用 'wework' 作为 format_type 以获取 markdown 格式的通用输出
-    # 预留一定空间给模板外壳
-    template_overhead = 200 
-    batches = split_content_func(
-        report_data, "wework", update_info, max_bytes=batch_size - template_overhead, mode=mode,
+    batches = prepare_batches(
+        split_content_func,
+        report_data,
+        "wework",
+        update_info,
+        batch_size=batch_size,
+        mode=mode,
+        report_type=report_type,
+        ai_content=ai_content,
+        ai_stats=ai_stats,
         rss_items=rss_items,
         rss_new_items=rss_new_items,
-        ai_content=ai_content,
         standalone_data=standalone_data,
-        ai_stats=ai_stats,
-        report_type=report_type,
+        # 预留一定空间给模板外壳
+        header_reserve=200,
     )
 
-    # 统一添加批次头部
-    batches = add_batch_headers(batches, "wework", batch_size)
+    def build_payload(content: str) -> Dict:
+        default_payload = {"title": report_type, "content": content}
+        if not payload_template:
+            return default_payload
 
-    print(f"{log_prefix}消息分为 {len(batches)} 批次发送 [{report_type}]")
-
-    # 逐批发送
-    for i, batch_content in enumerate(batches, 1):
-        content_size = len(batch_content.encode("utf-8"))
-        print(
-            f"发送{log_prefix}第 {i}/{len(batches)} 批次，大小：{content_size} 字节 [{report_type}]"
+        # 简单的字符串替换
+        # 注意：content 可能包含 JSON 特殊字符，需要先转义
+        json_content = json.dumps(content)[1:-1]  # 去掉首尾引号
+        json_title = json.dumps(report_type)[1:-1]
+        payload_str = payload_template.replace("{content}", json_content).replace(
+            "{title}", json_title
         )
 
+        # 尝试解析为 JSON 对象以验证有效性
         try:
-            # 构建 payload
-            if payload_template:
-                # 简单的字符串替换
-                # 注意：content 可能包含 JSON 特殊字符，需要先转义
-                json_content = json.dumps(batch_content)[1:-1] # 去掉首尾引号
-                json_title = json.dumps(report_type)[1:-1]
-                
-                payload_str = payload_template.replace("{content}", json_content).replace("{title}", json_title)
-                
-                # 尝试解析为 JSON 对象以验证有效性
-                try:
-                    payload = json.loads(payload_str)
-                except json.JSONDecodeError as e:
-                    print(f"{log_prefix} JSON 模板解析失败: {e}")
-                    # 回退到默认格式
-                    payload = {"title": report_type, "content": batch_content}
-            else:
-                # 默认格式
-                payload = {"title": report_type, "content": batch_content}
+            return json.loads(payload_str)
+        except json.JSONDecodeError as e:
+            print(f"{log_prefix} JSON 模板解析失败: {e}")
+            return default_payload
 
-            response = requests.post(
-                webhook_url, headers=headers, json=payload, proxies=proxies, timeout=30
-            )
-            
-            if response.status_code >= 200 and response.status_code < 300:
-                print(f"{log_prefix}第 {i}/{len(batches)} 批次发送成功 [{report_type}]")
-                if i < len(batches):
-                    time.sleep(batch_interval)
-            else:
-                print(
-                    f"{log_prefix}第 {i}/{len(batches)} 批次发送失败 [{report_type}]，状态码：{response.status_code}, 响应: {response.text}"
-                )
-                return False
-        except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
-            return False
+    def check_response(response: requests.Response) -> Optional[str]:
+        if 200 <= response.status_code < 300:
+            return None
+        return f"状态码：{response.status_code}, 响应: {response.text}"
 
-    print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
-
-    return True
+    return send_batches(
+        batches,
+        webhook_url,
+        log_prefix=log_prefix,
+        report_type=report_type,
+        build_payload=build_payload,
+        check_response=check_response,
+        headers={"Content-Type": "application/json"},
+        proxies=build_proxies(proxy_url),
+        batch_interval=batch_interval,
+    )

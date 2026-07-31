@@ -93,6 +93,40 @@ def convert_time_for_display(time_str: str) -> str:
     return time_str
 
 
+def parse_iso_datetime(iso_time: str) -> Optional[datetime]:
+    """
+    解析 ISO 格式时间字符串为带时区的 datetime
+
+    支持带时区（如 '2025-12-29T00:20:00+08:00'、结尾为 Z）与不带时区的格式，
+    不带时区时假设为 UTC。
+
+    Args:
+        iso_time: ISO 格式时间字符串
+
+    Returns:
+        带时区信息的 datetime，无法解析时返回 None
+    """
+    if not iso_time:
+        return None
+
+    # 尝试解析带时区的格式
+    if "+" in iso_time or iso_time.endswith("Z"):
+        try:
+            return datetime.fromisoformat(iso_time.replace("Z", "+00:00"))
+        except ValueError:
+            pass
+
+    # 尝试解析不带时区的格式（假设为 UTC）
+    try:
+        if "T" in iso_time:
+            dt = datetime.fromisoformat(iso_time.replace("T", " ").split(".")[0])
+        else:
+            dt = datetime.fromisoformat(iso_time.split(".")[0])
+        return pytz.UTC.localize(dt)
+    except ValueError:
+        return None
+
+
 def format_iso_time_friendly(
     iso_time: str,
     timezone: str = DEFAULT_TIMEZONE,
@@ -112,40 +146,20 @@ def format_iso_time_friendly(
     if not iso_time:
         return ""
 
+    def simplified() -> str:
+        """无法解析时返回原始字符串的简化版本"""
+        if "T" in iso_time:
+            parts = iso_time.split("T")
+            if len(parts) == 2:
+                date_part = parts[0][5:]  # MM-DD
+                time_part = parts[1][:5]  # HH:MM
+                return f"{date_part} {time_part}" if include_date else time_part
+        return iso_time
+
     try:
-        # 尝试解析各种 ISO 格式
-        dt = None
-
-        # 尝试解析带时区的格式
-        if "+" in iso_time or iso_time.endswith("Z"):
-            iso_time = iso_time.replace("Z", "+00:00")
-            try:
-                dt = datetime.fromisoformat(iso_time)
-            except ValueError:
-                pass
-
-        # 尝试解析不带时区的格式（假设为 UTC）
+        dt = parse_iso_datetime(iso_time)
         if dt is None:
-            try:
-                # 处理 T 分隔符
-                if "T" in iso_time:
-                    dt = datetime.fromisoformat(iso_time.replace("T", " ").split(".")[0])
-                else:
-                    dt = datetime.fromisoformat(iso_time.split(".")[0])
-                # 假设为 UTC 时间
-                dt = pytz.UTC.localize(dt)
-            except ValueError:
-                pass
-
-        if dt is None:
-            # 无法解析，返回原始字符串的简化版本
-            if "T" in iso_time:
-                parts = iso_time.split("T")
-                if len(parts) == 2:
-                    date_part = parts[0][5:]  # MM-DD
-                    time_part = parts[1][:5]  # HH:MM
-                    return f"{date_part} {time_part}" if include_date else time_part
-            return iso_time
+            return simplified()
 
         # 转换到目标时区
         try:
@@ -155,21 +169,13 @@ def format_iso_time_friendly(
 
         dt_local = dt.astimezone(target_tz)
 
-        # 格式化输出
         if include_date:
             return dt_local.strftime("%m-%d %H:%M")
         else:
             return dt_local.strftime("%H:%M")
 
     except Exception:
-        # 出错时返回原始字符串的简化版本
-        if "T" in iso_time:
-            parts = iso_time.split("T")
-            if len(parts) == 2:
-                date_part = parts[0][5:]  # MM-DD
-                time_part = parts[1][:5]  # HH:MM
-                return f"{date_part} {time_part}" if include_date else time_part
-        return iso_time
+        return simplified()
 
 
 def is_within_days(
@@ -199,44 +205,12 @@ def is_within_days(
     if max_days <= 0:
         return True  # max_days=0 表示禁用过滤
 
-    try:
-        dt = None
-
-        # 尝试解析带时区的格式
-        if "+" in iso_time or iso_time.endswith("Z"):
-            iso_time_normalized = iso_time.replace("Z", "+00:00")
-            try:
-                dt = datetime.fromisoformat(iso_time_normalized)
-            except ValueError:
-                pass
-
-        # 尝试解析不带时区的格式（假设为 UTC）
-        if dt is None:
-            try:
-                if "T" in iso_time:
-                    dt = datetime.fromisoformat(iso_time.replace("T", " ").split(".")[0])
-                else:
-                    dt = datetime.fromisoformat(iso_time.split(".")[0])
-                dt = pytz.UTC.localize(dt)
-            except ValueError:
-                pass
-
-        if dt is None:
-            # 无法解析时间，保留文章
-            return True
-
-        # 获取当前时间（配置的时区，带时区信息）
-        now = get_configured_time(timezone)
-
-        # 计算时间差（两个带时区的 datetime 相减会自动处理时区差异）
-        diff = now - dt
-        days_diff = diff.total_seconds() / (24 * 60 * 60)
-
-        return days_diff <= max_days
-
-    except Exception:
-        # 出错时保留文章
+    days_old = calculate_days_old(iso_time, timezone)
+    if days_old is None:
+        # 无法解析时间，保留文章
         return True
+
+    return days_old <= max_days
 
 
 def calculate_days_old(iso_time: str, timezone: str = DEFAULT_TIMEZONE) -> Optional[float]:
@@ -254,32 +228,12 @@ def calculate_days_old(iso_time: str, timezone: str = DEFAULT_TIMEZONE) -> Optio
         return None
 
     try:
-        dt = None
-
-        # 尝试解析带时区的格式
-        if "+" in iso_time or iso_time.endswith("Z"):
-            iso_time_normalized = iso_time.replace("Z", "+00:00")
-            try:
-                dt = datetime.fromisoformat(iso_time_normalized)
-            except ValueError:
-                pass
-
-        # 尝试解析不带时区的格式（假设为 UTC）
-        if dt is None:
-            try:
-                if "T" in iso_time:
-                    dt = datetime.fromisoformat(iso_time.replace("T", " ").split(".")[0])
-                else:
-                    dt = datetime.fromisoformat(iso_time.split(".")[0])
-                dt = pytz.UTC.localize(dt)
-            except ValueError:
-                pass
-
+        dt = parse_iso_datetime(iso_time)
         if dt is None:
             return None
 
-        now = get_configured_time(timezone)
-        diff = now - dt
+        # 两个带时区的 datetime 相减会自动处理时区差异
+        diff = get_configured_time(timezone) - dt
         return diff.total_seconds() / (24 * 60 * 60)
 
     except Exception:
