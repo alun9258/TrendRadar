@@ -5,6 +5,7 @@
 """
 
 import re
+import sys
 from collections import Counter
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple
@@ -600,8 +601,8 @@ class DataService:
             try:
                 with open(version_file, "r") as f:
                     version = f.read().strip()
-            except:
-                pass
+            except OSError as e:
+                print(f"[MCP] 读取版本文件失败 {version_file}: {e}", file=sys.stderr)
 
         return {
             "system": {

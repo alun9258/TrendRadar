@@ -15,6 +15,16 @@ from trendradar.storage.base import NewsItem, NewsData, RSSItem, RSSData
 from trendradar.utils.url import normalize_url
 
 
+def _rollback(conn: Optional[sqlite3.Connection], log_prefix: str = "[存储]") -> None:
+    """回滚未提交的事务，避免复用连接时写入半成品数据"""
+    if conn is None:
+        return
+    try:
+        conn.rollback()
+    except sqlite3.Error as e:
+        print(f"{log_prefix} 事务回滚失败: {e}")
+
+
 class SQLiteStorageMixin:
     """
     SQLite 存储操作 Mixin
@@ -102,6 +112,7 @@ class SQLiteStorageMixin:
         Returns:
             (success, new_count, updated_count, title_changed_count, off_list_count)
         """
+        conn = None
         try:
             conn = self._get_connection(data.date)
             cursor = conn.cursor()
@@ -307,6 +318,7 @@ class SQLiteStorageMixin:
             return True, new_count, updated_count, title_changed_count, off_list_count
 
         except Exception as e:
+            _rollback(conn, log_prefix)
             print(f"{log_prefix} 保存失败: {e}")
             return False, 0, 0, 0, 0
 
@@ -739,6 +751,7 @@ class SQLiteStorageMixin:
         Returns:
             是否记录成功
         """
+        conn = None
         try:
             conn = self._get_connection(date_str)
             cursor = conn.cursor()
@@ -766,6 +779,7 @@ class SQLiteStorageMixin:
             return True
 
         except Exception as e:
+            _rollback(conn)
             print(f"[存储] 记录时间段执行失败: {e}")
             return False
 
@@ -784,6 +798,7 @@ class SQLiteStorageMixin:
         Returns:
             (success, new_count, updated_count)
         """
+        conn = None
         try:
             conn = self._get_connection(data.date, db_type="rss")
             cursor = conn.cursor()
@@ -914,6 +929,7 @@ class SQLiteStorageMixin:
             return True, new_count, updated_count
 
         except Exception as e:
+            _rollback(conn, log_prefix)
             print(f"{log_prefix} 保存 RSS 数据失败: {e}")
             return False, 0, 0
 

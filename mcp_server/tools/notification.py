@@ -10,6 +10,7 @@ import json
 import os
 import re
 import smtplib
+import sys
 import time
 from datetime import datetime
 from email.header import Header
@@ -33,7 +34,7 @@ from trendradar.notification.batch import (
 from trendradar.notification.formatters import strip_markdown
 from trendradar.notification.senders import SMTP_CONFIGS
 
-from ..utils.errors import MCPError, InvalidParameterError
+from ..utils.errors import MCPError, InvalidParameterError, internal_error_response
 
 
 # ==================== 渠道启用判断规则 ====================
@@ -1100,10 +1101,7 @@ class NotificationTools:
                 "channels": channels,
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {"code": "INTERNAL_ERROR", "message": str(e)},
-            }
+            return internal_error_response(e)
 
     def send_notification(
         self,
@@ -1197,10 +1195,7 @@ class NotificationTools:
         except MCPError as e:
             return {"success": False, "error": e.to_dict()}
         except Exception as e:
-            return {
-                "success": False,
-                "error": {"code": "INTERNAL_ERROR", "message": str(e)},
-            }
+            return internal_error_response(e)
 
     def _dispatch_to_channel(
         self, channel_id: str, config: Dict, message: str, title: str
@@ -1296,8 +1291,8 @@ class NotificationTools:
                         # 使用 config 中的 default
                         sizes[ch_id] = default_size
                 return sizes
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MCP] 读取 advanced.batch_size 失败，使用默认值: {e}", file=sys.stderr)
         return dict(_CHANNEL_BATCH_SIZES_DEFAULT)
 
     def _get_batch_interval(self) -> float:
@@ -1308,8 +1303,8 @@ class NotificationTools:
                 with open(config_path, "r", encoding="utf-8") as f:
                     raw = yaml.safe_load(f) or {}
                 return float(raw.get("advanced", {}).get("batch_send_interval", _BATCH_INTERVAL_DEFAULT))
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MCP] 读取 advanced.batch_send_interval 失败，使用默认值: {e}", file=sys.stderr)
         return _BATCH_INTERVAL_DEFAULT
 
     def _send_batched_multi_account(

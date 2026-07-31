@@ -7,6 +7,7 @@
 
 import sqlite3
 import shutil
+import sys
 import pytz
 import re
 from datetime import datetime, timedelta
@@ -373,8 +374,8 @@ class LocalStorageBackend(SQLiteStorageMixin, StorageBackend):
                         int(date_match.group(3)),
                         tzinfo=pytz.timezone(self.timezone)
                     )
-            except Exception:
-                pass
+            except (ValueError, pytz.UnknownTimeZoneError) as e:
+                print(f"[本地存储] 无法从名称解析日期 {name}: {e}")
             return None
 
         try:
@@ -395,9 +396,10 @@ class LocalStorageBackend(SQLiteStorageMixin, StorageBackend):
                         if db_path in self._db_connections:
                             try:
                                 self._db_connections[db_path].close()
+                            except Exception as e:
+                                print(f"[本地存储] 关闭连接失败 {db_path}: {e}")
+                            finally:
                                 del self._db_connections[db_path]
-                            except Exception:
-                                pass
 
                         # 删除文件
                         try:
@@ -437,4 +439,10 @@ class LocalStorageBackend(SQLiteStorageMixin, StorageBackend):
 
     def __del__(self):
         """析构函数，确保关闭连接"""
-        self.cleanup()
+        # Python 正在退出时解释器状态不可用，直接返回
+        if sys.meta_path is None:
+            return
+        try:
+            self.cleanup()
+        except Exception as e:
+            print(f"[本地存储] 释放资源失败: {e}")

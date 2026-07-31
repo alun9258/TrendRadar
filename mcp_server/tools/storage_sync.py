@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 
 import yaml
 
-from ..utils.errors import MCPError
+from ..utils.errors import MCPError, internal_error_response
 
 
 class StorageSyncTools:
@@ -322,13 +322,7 @@ class StorageSyncTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def get_storage_status(self) -> Dict:
         """
@@ -424,13 +418,7 @@ class StorageSyncTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def list_available_dates(self, source: str = "both") -> Dict:
         """
@@ -539,10 +527,4 @@ class StorageSyncTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)

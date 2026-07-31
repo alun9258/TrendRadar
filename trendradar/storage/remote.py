@@ -616,7 +616,8 @@ class RemoteStorageBackend(SQLiteStorageMixin, StorageBackend):
                                 tzinfo=pytz.timezone(self.timezone)
                             )
                             date_str = f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
-                    except Exception:
+                    except (ValueError, pytz.UnknownTimeZoneError) as e:
+                        print(f"[远程存储] 无法解析对象日期 {key}: {e}")
                         continue
 
                     if folder_date and folder_date < cutoff_date:

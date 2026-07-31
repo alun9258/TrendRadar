@@ -939,8 +939,8 @@ def send_to_ntfy(
                 )
                 try:
                     print(f"错误详情：{response.text}")
-                except:
-                    pass
+                except Exception as detail_error:
+                    print(f"读取错误详情失败：{detail_error}")
 
         except requests.exceptions.ConnectTimeout:
             print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接超时 [{report_type}]")
@@ -1113,8 +1113,8 @@ def send_to_bark(
                 )
                 try:
                     print(f"错误详情：{response.text}")
-                except:
-                    pass
+                except Exception as detail_error:
+                    print(f"读取错误详情失败：{detail_error}")
 
         except requests.exceptions.ConnectTimeout:
             print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接超时 [{report_type}]")

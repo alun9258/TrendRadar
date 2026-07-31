@@ -5,6 +5,7 @@
 """
 
 import re
+import sys
 from collections import Counter
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
@@ -12,7 +13,7 @@ from typing import Dict, List, Optional, Tuple, Union
 
 from ..services.data_service import DataService
 from ..utils.validators import validate_keyword, validate_limit, validate_threshold, normalize_date_range
-from ..utils.errors import MCPError, InvalidParameterError, DataNotFoundError
+from ..utils.errors import MCPError, InvalidParameterError, DataNotFoundError, internal_error_response
 
 
 class SearchTools:
@@ -244,13 +245,7 @@ class SearchTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def _search_by_keyword_mode(
         self,
@@ -728,13 +723,7 @@ class SearchTools:
                 "error": e.to_dict()
             }
         except Exception as e:
-            return {
-                "success": False,
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": str(e)
-                }
-            }
+            return internal_error_response(e)
 
     def find_related_news_unified(
         self,
@@ -854,8 +843,11 @@ class SearchTools:
                                 
                                 all_related_news.append(news_item)
                                 
-                except Exception:
-                    # 某天数据读取失败，跳过
+                except Exception as e:
+                    print(
+                        f"[MCP] 读取 {search_date.strftime('%Y-%m-%d')} 数据失败，已跳过: {e}",
+                        file=sys.stderr,
+                    )
                     continue
 
             # 按相似度排序
@@ -892,7 +884,7 @@ class SearchTools:
         except MCPError as e:
             return {"success": False, "error": e.to_dict()}
         except Exception as e:
-            return {"success": False, "error": {"code": "INTERNAL_ERROR", "message": str(e)}}
+            return internal_error_response(e)
 
     def _search_rss_by_keyword(
         self,
@@ -956,9 +948,11 @@ class SearchTools:
             except DataNotFoundError:
                 # 该日期没有 RSS 数据，继续下一天
                 pass
-            except Exception:
-                # 其他错误，跳过
-                pass
+            except Exception as e:
+                print(
+                    f"[MCP] 搜索 {current_date.strftime('%Y-%m-%d')} RSS 数据失败，已跳过: {e}",
+                    file=sys.stderr,
+                )
 
             current_date += timedelta(days=1)
 
